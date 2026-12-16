@@ -1,5 +1,5 @@
 // Builds the greenhouse scene from a seed with 10 differences per level
-t// Each difference is at least 60px apart and 40px from panel edges
+// Each difference is at least 60px apart and 40px from panel edges
 
 import { createRandom } from './random.js';
 import { DIFF_TYPES, COLORS } from './config.js';

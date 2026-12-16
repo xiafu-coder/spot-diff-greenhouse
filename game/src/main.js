@@ -13,6 +13,8 @@ const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
 const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() * 4294967296);
 
 const canvas = document.getElementById('game');
+canvas.width = 960;
+canvas.height = 540;
 const status = document.getElementById('status');
 
 // Game state
@@ -40,7 +42,7 @@ function startGame() {
   gameState.screen = SCREEN_PLAY;
   status.textContent = `Level ${gameState.currentLevel}: Find 10 differences!`;
 }
-n
+
 function nextLevel() {
   gameState.currentLevel++;
   if (gameState.currentLevel > 3) {
@@ -179,8 +181,7 @@ function runShot(name) {
     gameState.screen = SCREEN_WIN;
   }
   
-  // Render twice for screenshot
-  renderer.draw(gameState, gameState.screen);
+  // Render immediately for screenshot
   renderer.draw(gameState, gameState.screen);
   window.__shotReady = true;
 }

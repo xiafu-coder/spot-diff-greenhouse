@@ -25,10 +25,10 @@ export function stageShot(name, world) {
       level: 1
     };
   } else if (name === 'end') {
-    // Win screen with all 10 differences found
+    // Finished game with all 10 differences found
     worldData.differences.forEach(diff => diff.found = true);
     return {
-      screen: 'win',
+      screen: 'finished',
       world: worldData,
       found: 10,
       time: 5, // Almost out of time

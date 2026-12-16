@@ -52,7 +52,7 @@ export function createRenderer(canvas) {
     text('Greenhouse Sabotage', FIELD.width / 2, 10, 32, PALETTE.text, 'center');
     
     // Found counter
-    text(foundLabel(state.found) + '/10', 150, 15, 24, PALETTE.text, 'left');
+    text(foundLabel(state.found) + '/10', 150, 15, 20, '#ffffff', 'left');
     
     // Timer bar
     const timerWidth = 200;
@@ -105,11 +105,19 @@ export function createRenderer(canvas) {
         const centerX = diff.obj.x + diff.obj.width / 2;
         const centerY = diff.obj.y + diff.obj.height / 2;
         
-        // Green ring on both panels
+        // Green ring on left panel
         context.strokeStyle = '#00FF00';
         context.lineWidth = 3;
         context.beginPath();
         context.arc(centerX, centerY, 26, 0, Math.PI * 2);
+        context.stroke();
+        
+        // Green ring on right panel
+        const rightPanelX = centerX + 470;
+        context.strokeStyle = '#00FF00';
+        context.lineWidth = 3;
+        context.beginPath();
+        context.arc(rightPanelX, centerY, 26, 0, Math.PI * 2);
         context.stroke();
       }
     });
@@ -147,9 +155,9 @@ export function createRenderer(canvas) {
       context.fillStyle = 'rgba(0, 0, 0, 0.7)';
       context.fillRect(0, 0, FIELD.width, FIELD.height);
       
-      text('Congratulations!', FIELD.width / 2, FIELD.height / 2 - 80, 48, PALETTE.text, 'center');
-      text(`Level ${world.level} completed`, FIELD.width / 2, FIELD.height / 2 - 20, 32, PALETTE.text, 'center');
-      text(`Time: ${Math.floor(world.time / 100)}s`, FIELD.width / 2, FIELD.height / 2 + 20, 24, PALETTE.text, 'center');
+      text('You found all 10 differences!', FIELD.width / 2, FIELD.height / 2 - 80, 48, PALETTE.text, 'center');
+      text(`Found ${state.found}/10`, FIELD.width / 2, FIELD.height / 2 - 20, 32, PALETTE.text, 'center');
+      text(`Time: ${Number.isFinite(world.time) ? Math.floor(world.time / 100) : Math.floor(MAX_TIME / 100)}s`, FIELD.width / 2, FIELD.height / 2 + 20, 24, PALETTE.text, 'center');
       text('Press Space or click to continue', FIELD.width / 2, FIELD.height / 2 + 80, 20, PALETTE.accent, 'center');
     }
   }
