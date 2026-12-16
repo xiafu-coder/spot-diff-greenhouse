@@ -1,19 +1,12 @@
-// Drawing only: the world's state and the current screen in, pixels out. The 1280x720 playfield
+// Drawing only: the world's state and the current screen in, pixels out. The 960x540 playfield
 // is scaled to fit the window and centred, the margin filled with the backdrop colour. Flat
 // rectangles and circles, canvas text for the HUD and the panels. Text that holds a number is
 // rebuilt only when the number changes, so a frame allocates nothing.
-import { FIELD, FONT, LIVES, PALETTE } from './config.js';
-import { KIND_COIN } from './world.js';
+import { FIELD, FONT, PALETTE } from './config.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_PLAY = 'play';
-export const SCREEN_PAUSED = 'paused';
-export const SCREEN_OVER = 'over';
-
-/** The panel's width; its height grows with its lines: room for the title, the lines and the prompt. */
-const PANEL = { width: 600, top: 134, line: 34, bottom: 70 };
-const LIFE_SIZE = 20;
-const LIFE_GAP = 8;
+export const SCREEN_WIN = 'win';
 
 function cachedLabel(prefix) {
   let value = -1;
@@ -30,11 +23,8 @@ function cachedLabel(prefix) {
 export function createRenderer(canvas) {
   const context = canvas.getContext('2d');
   const view = { scale: 1, x: 0, y: 0 };
-  const scoreLabel = cachedLabel('Score ');
-  const levelLabel = cachedLabel('Level ');
-  const finalLabel = cachedLabel('Score ');
-  const bestLabel = cachedLabel('Best ');
-
+  const foundLabel = cachedLabel('Found ');
+  
   function resize() {
     const ratio = window.devicePixelRatio || 1;
     const width = Math.round(window.innerWidth * ratio);
@@ -55,84 +45,137 @@ export function createRenderer(canvas) {
     context.fillText(value, x, y);
   }
 
-  function drawField(state) {
-    context.fillStyle = PALETTE.sky;
-    context.fillRect(0, 0, FIELD.width, FIELD.height);
-    context.fillStyle = PALETTE.ground;
-    context.fillRect(0, FIELD.groundY, FIELD.width, FIELD.height - FIELD.groundY);
-
-    const items = state.items;
-    for (let index = 0; index < items.length; index += 1) {
-      const item = items[index];
-      if (!item.active) continue;
-      if (item.kind === KIND_COIN) {
-        context.fillStyle = PALETTE.coin;
-        context.beginPath();
-        context.arc(item.x + item.width / 2, item.y + item.height / 2, item.width / 2, 0, Math.PI * 2);
-        context.fill();
-      } else {
-        context.fillStyle = PALETTE.block;
-        context.fillRect(item.x, item.y, item.width, item.height);
-      }
-    }
-
-    const player = state.player;
-    // Blink while invulnerable after a hit: hidden on every other tenth of a second.
-    if (player.invulnerable === 0 || Math.floor(player.invulnerable * 10) % 2 === 1) {
-      context.fillStyle = PALETTE.player;
-      context.fillRect(player.x, player.y, player.width, player.height);
-    }
-  }
-
   function drawHud(state) {
     context.textBaseline = 'top';
-    text(scoreLabel(state.score), 24, 20, 28, PALETTE.text, 'left');
-    text(levelLabel(state.level), FIELD.width / 2, 20, 28, PALETTE.text, 'center');
-    const firstLife = FIELD.width - 24 - LIVES * (LIFE_SIZE + LIFE_GAP) + LIFE_GAP;
-    text('Lives', firstLife - 12, 20, 28, PALETTE.text, 'right');
-    for (let life = 0; life < LIVES; life += 1) {
-      context.fillStyle = life < state.lives ? PALETTE.player : PALETTE.ground;
-      context.fillRect(firstLife + life * (LIFE_SIZE + LIFE_GAP), 24, LIFE_SIZE, LIFE_SIZE);
-    }
-  }
-
-  function drawPanel(title, lines, prompt) {
-    const height = PANEL.top + lines.length * PANEL.line + PANEL.bottom;
-    const x = (FIELD.width - PANEL.width) / 2;
-    const y = (FIELD.height - height) / 2;
+    
+    // Title
+    text('Greenhouse Sabotage', FIELD.width / 2, 10, 32, PALETTE.text, 'center');
+    
+    // Found counter
+    text(foundLabel(state.found) + '/10', 150, 15, 24, PALETTE.text, 'left');
+    
+    // Timer bar
+    const timerWidth = 200;
+    const timerHeight = 20;
+    const timerX = FIELD.width - timerWidth - 20;
+    const timerY = 15;
+    
+    context.fillStyle = PALETTE.muted;
+    context.fillRect(timerX, timerY, timerWidth, timerHeight);
+    
+    const timerFill = (state.time / 100) * timerWidth;
+    context.fillStyle = PALETTE.accent;
+    context.fillRect(timerX, timerY, timerFill, timerHeight);
+    
+    // Hint button
+    const hintButton = { x: FIELD.width - 100, y: 15, width: 80, height: 30 };
     context.fillStyle = PALETTE.panel;
-    context.fillRect(x, y, PANEL.width, height);
-    context.textBaseline = 'alphabetic';
-    text(title, FIELD.width / 2, y + 78, 48, PALETTE.text, 'center');
-    for (let index = 0; index < lines.length; index += 1) {
-      text(lines[index], FIELD.width / 2, y + PANEL.top + index * PANEL.line, 22, PALETTE.muted, 'center');
-    }
-    text(prompt, FIELD.width / 2, y + height - 40, 24, PALETTE.coin, 'center');
+    context.fillRect(hintButton.x, hintButton.y, hintButton.width, hintButton.height);
+    text('Hint', hintButton.x + hintButton.width / 2, hintButton.y + 5, 16, PALETTE.text, 'center');
   }
 
-  const TITLE_LINES = ['Dodge the red blocks. Catch the gold coins.', 'Move with ← → or A D.  Pause with P.', ''];
-  const PAUSED_LINES = ['The blocks will wait for you.'];
-  const OVER_LINES = ['', ''];
+  function drawPanel(world, panel, isRight = false) {
+    const { x, y, width, height } = panel;
+    
+    // Panel background
+    context.fillStyle = PALETTE.panel;
+    context.fillRect(x, y, width, height);
+    
+    // Panel border
+    context.strokeStyle = PALETTE.text;
+    context.lineWidth = 2;
+    context.strokeRect(x, y, width, height);
+    
+    // Draw objects
+    world.objects.forEach(obj => {
+      context.fillStyle = obj.color;
+      context.fillRect(obj.x, obj.y, obj.width, obj.height);
+    });
+    
+    // Draw divider for right panel
+    if (isRight) {
+      context.fillStyle = PALETTE.muted;
+      context.fillRect(x - 5, y, 5, height);
+    }
+  }
 
-  /** Paint one frame: the field, then the HUD or a panel for the screen the game is on. */
-  function draw(state, screen, best) {
+  function drawDifferences(world) {
+    world.differences.forEach(diff => {
+      if (diff.found) {
+        const centerX = diff.obj.x + diff.obj.width / 2;
+        const centerY = diff.obj.y + diff.obj.height / 2;
+        
+        // Green ring on both panels
+        context.strokeStyle = '#00FF00';
+        context.lineWidth = 3;
+        context.beginPath();
+        context.arc(centerX, centerY, 26, 0, Math.PI * 2);
+        context.stroke();
+      }
+    });
+  }
+
+  function drawHint(world) {
+    if (world.hint && world.hintTime > 0) {
+      const unfoundDiffs = world.differences.filter(d => !d.found);
+      if (unfoundDiffs.length > 0) {
+        const diff = unfoundDiffs[0];
+        const centerX = diff.obj.x + diff.obj.width / 2;
+        const centerY = diff.obj.y + diff.obj.height / 2;
+        
+        // Flashing yellow circle
+        context.strokeStyle = '#FFFF00';
+        context.lineWidth = 4;
+        context.beginPath();
+        context.arc(centerX, centerY, 30, 0, Math.PI * 2);
+        context.stroke();
+      }
+    }
+  }
+
+  function drawOverlay(screen, world) {
+    if (screen === SCREEN_TITLE) {
+      // Dark overlay
+      context.fillStyle = 'rgba(0, 0, 0, 0.7)';
+      context.fillRect(0, 0, FIELD.width, FIELD.height);
+      
+      text('Greenhouse Sabotage', FIELD.width / 2, FIELD.height / 2 - 50, 48, PALETTE.text, 'center');
+      text('Find 10 differences between the panels', FIELD.width / 2, FIELD.height / 2, 24, PALETTE.text, 'center');
+      text('Press Space or click to start', FIELD.width / 2, FIELD.height / 2 + 50, 20, PALETTE.accent, 'center');
+    } else if (screen === SCREEN_WIN) {
+      // Dark overlay
+      context.fillStyle = 'rgba(0, 0, 0, 0.7)';
+      context.fillRect(0, 0, FIELD.width, FIELD.height);
+      
+      text('Congratulations!', FIELD.width / 2, FIELD.height / 2 - 80, 48, PALETTE.text, 'center');
+      text(`Level ${world.level} completed`, FIELD.width / 2, FIELD.height / 2 - 20, 32, PALETTE.text, 'center');
+      text(`Time: ${Math.floor(world.time / 100)}s`, FIELD.width / 2, FIELD.height / 2 + 20, 24, PALETTE.text, 'center');
+      text('Press Space or click to continue', FIELD.width / 2, FIELD.height / 2 + 80, 20, PALETTE.accent, 'center');
+    }
+  }
+
+  /** Paint one frame: the HUD, then both panels, then differences and overlays */
+  function draw(state, screen) {
     context.setTransform(1, 0, 0, 1, 0, 0);
     context.fillStyle = PALETTE.backdrop;
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
-    drawField(state);
-    if (screen === SCREEN_TITLE) {
-      TITLE_LINES[2] = bestLabel(best);
-      drawPanel('Block Dodger', TITLE_LINES, 'Press Space or click to start');
-      return;
-    }
+    
+    // Draw HUD
     drawHud(state);
-    if (screen === SCREEN_PAUSED) drawPanel('Paused', PAUSED_LINES, 'Press P to resume');
-    else if (screen === SCREEN_OVER) {
-      OVER_LINES[0] = finalLabel(state.score);
-      OVER_LINES[1] = bestLabel(best);
-      drawPanel('Game over', OVER_LINES, 'Press Space or click to play again');
-    }
+    
+    // Draw panels
+    drawPanel(state.world, state.world.panels.left);
+    drawPanel(state.world, state.world.panels.right, true);
+    
+    // Draw differences
+    drawDifferences(state.world);
+    
+    // Draw hint if active
+    drawHint(state.world);
+    
+    // Draw overlays
+    drawOverlay(screen, state.world);
   }
 
   resize();

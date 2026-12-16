@@ -1,124 +1,116 @@
-// The game's rules and state, with no drawing and no browser in it: the player's paddle, the
-// pool of falling blocks and coins, spawning, collisions, score, lives and level. step() advances
-// one fixed step and returns what happened as bit flags, so the caller can react without the
-// world knowing about screens or sound. Nothing here allocates after createWorld returns.
-import { BLOCK, COIN, FIELD, LEVEL, LIVES, PLAYER, POOL_SIZE } from './config.js';
+// Builds the greenhouse scene from a seed with 10 differences per level
+t// Each difference is at least 60px apart and 40px from panel edges
 
-export const KIND_BLOCK = 0;
-export const KIND_COIN = 1;
+import { createRandom } from './random.js';
+import { DIFF_TYPES, COLORS } from './config.js';
 
-export const EVENT_HIT = 1;
-export const EVENT_COIN = 2;
-export const EVENT_OVER = 4;
+const DIFF_TYPE_CONFIG = {
+  'color_swap': { minSize: 20, maxSize: 80 },
+  'size_change': { minSize: 30, maxSize: 100 },
+  'missing_object': { minSize: 25, maxSize: 90 },
+  'extra_object': { minSize: 25, maxSize: 90 },
+  'moved_object': { minSize: 25, maxSize: 90 },
+  'count_change': { minSize: 20, maxSize: 70 }
+};
 
-function overlaps(a, b) {
-  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+function generateObject(random, type, x, y, size, color) {
+  return {
+    type,
+    x,
+    y,
+    width: size,
+    height: size,
+    color: color || COLORS[random() * COLORS.length | 0],
+    id: Math.random().toString(36).substr(2, 9)
+  };
 }
 
-export function createWorld(random) {
-  const player = { x: 0, y: FIELD.groundY - PLAYER.height, width: PLAYER.width, height: PLAYER.height, invulnerable: 0 };
-  const items = [];
-  for (let index = 0; index < POOL_SIZE; index += 1) {
-    items.push({ active: false, kind: KIND_BLOCK, x: 0, y: 0, width: 0, height: 0, speed: 0 });
+function generateDifferences(random, baseObjects, level) {
+  const differences = [];
+  const usedPositions = [];
+  
+  for (let i = 0; i < 10; i++) {
+    const diffType = DIFF_TYPES[Math.floor(random() * DIFF_TYPES.length)];
+    const config = DIFF_TYPE_CONFIG[diffType];
+    const size = config.minSize + random() * (config.maxSize - config.minSize);
+    
+    let x, y;
+    let attempts = 0;
+    
+    do {
+      x = 60 + random() * 350;
+      y = 90 + random() * 350;
+      attempts++;
+    } while (attempts < 50 && (
+      usedPositions.some(pos => 
+        Math.abs(pos.x - x) < 60 && Math.abs(pos.y - y) < 60
+      ) || 
+      x < 40 || x > 440 || y < 40 || y > 440
+    ));
+    
+    usedPositions.push({ x, y });
+    
+    const color = COLORS[Math.floor(random() * COLORS.length)];
+    const obj = generateObject(random, 'plant', x, y, size, color);
+    
+    differences.push({
+      id: `diff_${i}`,
+      type: diffType,
+      obj,
+      found: false,
+      panel: random() > 0.5 ? 'left' : 'right'
+    });
   }
-  const state = { player, items, score: 0, lives: LIVES, level: 1, elapsed: 0, blockTimer: 0, coinTimer: 0 };
+  
+  return differences;
+}
 
-  function reset() {
-    player.x = (FIELD.width - player.width) / 2;
-    player.invulnerable = 0;
-    for (const item of items) item.active = false;
-    state.score = 0;
-    state.lives = LIVES;
-    state.level = 1;
-    state.elapsed = 0;
-    state.blockTimer = BLOCK.interval;
-    state.coinTimer = COIN.interval;
+function generateBaseScene(random, level) {
+  const objects = [];
+  
+  // Potting bench
+  objects.push(generateObject(random, 'bench', 50, 400, 200, '#8B4513'));
+  
+  // Shelf with plants
+  for (let i = 0; i < 3 + level; i++) {
+    objects.push(generateObject(random, 'plant', 300 + i * 60, 150, 40, '#228B22'));
   }
-
-  function freeItem() {
-    for (let index = 0; index < items.length; index += 1) if (!items[index].active) return items[index];
-    return null;
+  
+  // Watering can
+  objects.push(generateObject(random, 'tool', 100, 300, 50, '#4682B4'));
+  
+  // Seed packets
+  for (let i = 0; i < 5; i++) {
+    objects.push(generateObject(random, 'packet', 200 + i * 30, 350, 25, '#FFD700'));
   }
+  
+  // Hand tools
+  objects.push(generateObject(random, 'tool', 400, 320, 35, '#CD853F'));
+  objects.push(generateObject(random, 'tool', 450, 340, 30, '#D2691E'));
+  
+  // Window
+  objects.push(generateObject(random, 'window', 350, 50, 120, '#87CEEB'));
+  
+  // Floor
+  objects.push(generateObject(random, 'floor', 0, 470, 960, '#DEB887'));
+  
+  return objects;
+}
 
-  function spawnBlock() {
-    const item = freeItem();
-    if (item === null) return;
-    item.active = true;
-    item.kind = KIND_BLOCK;
-    item.width = BLOCK.minWidth + random() * (BLOCK.maxWidth - BLOCK.minWidth);
-    item.height = BLOCK.height;
-    item.x = random() * (FIELD.width - item.width);
-    item.y = -item.height;
-    item.speed = BLOCK.speed + BLOCK.speedPerLevel * (state.level - 1) + random() * BLOCK.speedJitter;
-  }
-
-  function spawnCoin() {
-    const item = freeItem();
-    if (item === null) return;
-    item.active = true;
-    item.kind = KIND_COIN;
-    item.width = COIN.size;
-    item.height = COIN.size;
-    item.x = random() * (FIELD.width - item.width);
-    item.y = -item.height;
-    item.speed = COIN.speed + COIN.speedPerLevel * (state.level - 1);
-  }
-
-  function blockInterval() {
-    return Math.max(BLOCK.minInterval, BLOCK.interval * BLOCK.intervalScale ** (state.level - 1));
-  }
-
-  /**
-   * One fixed step. `direction` is -1, 0 or 1 (left, still, right). With `harmless` set (the title
-   * screen's backdrop) things fall but nothing touches the player and nothing scores.
-   */
-  function step(dt, direction, harmless) {
-    let events = 0;
-    state.elapsed += dt;
-    state.level = Math.min(LEVEL.max, 1 + Math.floor(state.elapsed / LEVEL.seconds));
-
-    player.x = Math.min(FIELD.width - player.width, Math.max(0, player.x + direction * PLAYER.speed * dt));
-    if (player.invulnerable > 0) player.invulnerable = Math.max(0, player.invulnerable - dt);
-
-    state.blockTimer -= dt;
-    if (state.blockTimer <= 0) {
-      spawnBlock();
-      state.blockTimer += blockInterval();
-    }
-    state.coinTimer -= dt;
-    if (state.coinTimer <= 0) {
-      spawnCoin();
-      state.coinTimer += COIN.interval + random() * COIN.intervalJitter;
-    }
-
-    for (let index = 0; index < items.length; index += 1) {
-      const item = items[index];
-      if (!item.active) continue;
-      item.y += item.speed * dt;
-      if (item.y > FIELD.groundY) {
-        item.active = false;
-        if (item.kind === KIND_BLOCK && !harmless) state.score += BLOCK.dodgePoints;
-        continue;
-      }
-      if (harmless || !overlaps(item, player)) continue;
-      if (item.kind === KIND_COIN) {
-        item.active = false;
-        state.score += COIN.points;
-        events |= EVENT_COIN;
-      } else if (player.invulnerable === 0) {
-        item.active = false;
-        state.lives -= 1;
-        player.invulnerable = PLAYER.invulnerable;
-        events |= EVENT_HIT;
-        if (state.lives === 0) {
-          events |= EVENT_OVER;
-          break;
-        }
-      }
-    }
-    return events;
-  }
-
-  reset();
-  return { state, reset, step };
+export function buildWorld(seed) {
+  const random = createRandom(seed);
+  const level = Math.floor(random() * 3) + 1;
+  
+  const baseObjects = generateBaseScene(random, level);
+  const differences = generateDifferences(random, baseObjects, level);
+  
+  return {
+    objects: baseObjects,
+    differences,
+    panels: {
+      left: { x: 10, y: 50, width: 470, height: 470 },
+      right: { x: 480, y: 50, width: 470, height: 470 }
+    },
+    level
+  };
 }

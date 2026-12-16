@@ -1,53 +1,85 @@
-// Keyboard and pointer input. Held keys give a steering direction; one-shot presses (start or
-// restart, pause) are queued as bit flags and taken once by the loop, so a press between two
-// frames is never lost and never counted twice.
+// Mouse and keyboard input for spot-the-difference game
+// Handles clicking on differences and keyboard shortcuts
 
 export const ACTION_CONFIRM = 1;
-export const ACTION_PAUSE = 2;
+export const ACTION_HINT = 2;
 
-const LEFT = new Set(['ArrowLeft', 'KeyA']);
-const RIGHT = new Set(['ArrowRight', 'KeyD']);
 const CONFIRM = new Set(['Space', 'Enter']);
-const PAUSE = new Set(['KeyP', 'Escape']);
+const HINT = new Set(['KeyH']);
 
 export function createInput(target) {
-  let left = false;
-  let right = false;
   let actions = 0;
-
+  
   window.addEventListener('keydown', (event) => {
-    if (LEFT.has(event.code)) left = true;
-    else if (RIGHT.has(event.code)) right = true;
-    else if (CONFIRM.has(event.code)) {
+    if (CONFIRM.has(event.code)) {
       if (!event.repeat) actions |= ACTION_CONFIRM;
-    } else if (PAUSE.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_PAUSE;
+    } else if (HINT.has(event.code)) {
+      if (!event.repeat) actions |= ACTION_HINT;
     } else return;
     event.preventDefault();
   });
-  window.addEventListener('keyup', (event) => {
-    if (LEFT.has(event.code)) left = false;
-    else if (RIGHT.has(event.code)) right = false;
-  });
-  // A key released while the tab is hidden never sends keyup: let go of everything on blur.
-  window.addEventListener('blur', () => {
-    left = false;
-    right = false;
-  });
-  target.addEventListener('pointerdown', () => {
+  
+  target.addEventListener('click', (event) => {
     actions |= ACTION_CONFIRM;
   });
-
+  
   return {
-    /** -1 for left, 1 for right, 0 for neither or both. */
-    direction() {
-      return (right ? 1 : 0) - (left ? 1 : 0);
-    },
-    /** The one-shot presses since the last call, as ACTION_* flags. */
     takeActions() {
       const taken = actions;
       actions = 0;
       return taken;
     },
+    
+    getClickPosition(event) {
+      const rect = target.getBoundingClientRect();
+      const scaleX = target.width / rect.width;
+      const scaleY = target.height / rect.height;
+      
+      return {
+        x: (event.clientX - rect.left) * scaleX,
+        y: (event.clientY - rect.top) * scaleY
+      };
+    }
   };
+}
+
+export function checkDifferenceClick(world, clickX, clickY) {
+  const { left, right } = world.panels;
+  
+  // Check which panel was clicked
+  let panel;
+  if (clickX >= left.x && clickX <= left.x + left.width && 
+      clickY >= left.y && clickY <= left.y + left.height) {
+    panel = 'left';
+  } else if (clickX >= right.x && clickX <= right.x + right.width && 
+             clickY >= right.y && clickY <= right.y + right.height) {
+    panel = 'right';
+  } else {
+    return null;
+  }
+  
+  // Find nearest unfound difference within 26px
+  let nearestDiff = null;
+  let minDistance = 26;
+  
+  world.differences.forEach(diff => {
+    if (!diff.found) {
+      const centerX = diff.obj.x + diff.obj.width / 2;
+      const centerY = diff.obj.y + diff.obj.height / 2;
+      
+      // Check if difference is in the clicked panel
+      if (diff.panel === panel) {
+        const distance = Math.sqrt(
+          Math.pow(clickX - centerX, 2) + Math.pow(clickY - centerY, 2)
+        );
+        
+        if (distance < minDistance) {
+          minDistance = distance;
+          nearestDiff = diff;
+        }
+      }
+    }
+  });
+  
+  return nearestDiff;
 }

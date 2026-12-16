@@ -1,18 +1,11 @@
-// Boot and the one loop: input is read every frame, the world advances in fixed 1/60 s steps
-// (several in a slow frame, none in a fast one), and the renderer paints what is there. The game
-// moves between four screens: title, play, paused and game over.
-//
-// ?seed=N fixes the falling pattern. ?shot=start|play|end (with &seed=N) stages that scene
-// instead of running the loop, paints it twice and sets window.__shotReady for a screenshot.
-import { BEST_KEY, LIVES, STEP } from './config.js';
+// Boot and the main game loop for spot-the-difference game
+// Handles state transitions, input, timing and rendering
+import { STEP, MAX_TIME } from './config.js';
 import { createRandom } from './random.js';
-import { createWorld, EVENT_HIT, EVENT_OVER } from './world.js';
-import { ACTION_CONFIRM, ACTION_PAUSE, createInput } from './input.js';
-import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
+import { buildWorld } from './world.js';
+import { ACTION_CONFIRM, ACTION_HINT, createInput, checkDifferenceClick } from './input.js';
+import { createRenderer, SCREEN_TITLE, SCREEN_PLAY, SCREEN_WIN } from './render.js';
 import { stageShot } from './shots.js';
-
-/** The longest frame the loop catches up on; a longer stall (a hidden tab) is dropped, not replayed. */
-const MAX_FRAME = 0.25;
 
 const params = new URLSearchParams(window.location.search);
 const shot = params.get('shot');
@@ -21,114 +14,179 @@ const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() 
 
 const canvas = document.getElementById('game');
 const status = document.getElementById('status');
-const world = createWorld(createRandom(seed));
-const renderer = createRenderer(canvas);
 
-function readBest() {
-  try {
-    return Number.parseInt(window.localStorage.getItem(BEST_KEY) ?? '0', 10) || 0;
-  } catch {
-    return 0;
+// Game state
+let gameState = {
+  screen: SCREEN_TITLE,
+  world: null,
+  currentLevel: 1,
+  found: 0,
+  time: MAX_TIME,
+  hintTime: 0,
+  lastTime: 0
+};
+
+function createNewWorld() {
+  const world = buildWorld(seed + gameState.currentLevel - 1);
+  world.differences.forEach(diff => diff.found = false);
+  return world;
+}
+
+function startGame() {
+  gameState.world = createNewWorld();
+  gameState.found = 0;
+  gameState.time = MAX_TIME;
+  gameState.hintTime = 0;
+  gameState.screen = SCREEN_PLAY;
+  status.textContent = `Level ${gameState.currentLevel}: Find 10 differences!`;
+}
+n
+function nextLevel() {
+  gameState.currentLevel++;
+  if (gameState.currentLevel > 3) {
+    gameState.screen = SCREEN_WIN;
+    status.textContent = 'Congratulations! You found all differences!';
+  } else {
+    startGame();
   }
 }
 
-function saveBest(value) {
-  try {
-    window.localStorage.setItem(BEST_KEY, String(value));
-  } catch {
-    // Storage can be off (private windows): the best score then lasts this visit only.
+function useHint() {
+  if (gameState.hintTime <= 0 && gameState.time > 8) {
+    gameState.hintTime = 1; // 1 second of hint time
+    gameState.time -= 8; // 8 second penalty
+    status.textContent = 'Hint used! -8 seconds';
   }
 }
 
-function runShot(name) {
-  const scene = stageShot(name, world);
-  let painted = 0;
-  function paint() {
-    renderer.draw(world.state, scene.screen, scene.best);
-    painted += 1;
-    if (painted < 2) requestAnimationFrame(paint);
-    else window.__shotReady = true;
+function updateGame(deltaTime) {
+  if (gameState.screen !== SCREEN_PLAY) return;
+  
+  // Update timer
+  gameState.time -= deltaTime;
+  gameState.hintTime = Math.max(0, gameState.hintTime - deltaTime);
+  
+  // Check win condition
+  if (gameState.found >= 10) {
+    nextLevel();
+    return;
   }
-  requestAnimationFrame(paint);
+  
+  // Check lose condition
+  if (gameState.time <= 0) {
+    gameState.screen = SCREEN_TITLE;
+    status.textContent = 'Time up! Press Space or click to restart';
+  }
+}
+
+function handleClick(clickX, clickY) {
+  if (gameState.screen === SCREEN_TITLE) {
+    startGame();
+    return;
+  }
+  
+  if (gameState.screen === SCREEN_WIN) {
+    gameState.currentLevel = 1;
+    startGame();
+    return;
+  }
+  
+  if (gameState.screen === SCREEN_PLAY) {
+    const diff = checkDifferenceClick(gameState.world, clickX, clickY);
+    if (diff) {
+      diff.found = true;
+      gameState.found++;
+      status.textContent = `Found ${gameState.found}/10 differences!`;
+    }
+  }
+}
+
+function handleKeyboard(actions) {
+  if (actions & ACTION_CONFIRM) {
+    if (gameState.screen === SCREEN_TITLE) {
+      startGame();
+    } else if (gameState.screen === SCREEN_WIN) {
+      gameState.currentLevel = 1;
+      startGame();
+    }
+  }
+  
+  if (actions & ACTION_HINT) {
+    if (gameState.screen === SCREEN_PLAY) {
+      useHint();
+    }
+  }
 }
 
 function runGame() {
   const input = createInput(canvas);
-  let screen = SCREEN_TITLE;
-  let best = readBest();
-  let accumulator = 0;
-  let last = performance.now();
-
-  // Screen readers (and anyone watching the page's text) hear the screen changes and each hit.
-  function announce(message) {
-    status.textContent = message;
-  }
-
-  function startGame() {
-    world.reset();
-    accumulator = 0;
-    screen = SCREEN_PLAY;
-    announce(`Playing. ${LIVES} lives.`);
-  }
-
-  function endGame() {
-    screen = SCREEN_OVER;
-    if (world.state.score > best) {
-      best = world.state.score;
-      saveBest(best);
-    }
-    announce(`Game over. Score ${world.state.score}. Best ${best}.`);
-  }
-
-  function handleActions() {
-    const actions = input.takeActions();
-    if (actions & ACTION_CONFIRM && (screen === SCREEN_TITLE || screen === SCREEN_OVER)) startGame();
-    else if (actions & ACTION_PAUSE && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Paused.');
-    } else if (actions & (ACTION_PAUSE | ACTION_CONFIRM) && screen === SCREEN_PAUSED) {
-      screen = SCREEN_PLAY;
-      announce('Playing.');
-    }
-  }
-
-  function step() {
-    if (screen === SCREEN_TITLE) {
-      world.step(STEP, 0, true);
-      return;
-    }
-    const events = world.step(STEP, input.direction(), false);
-    if (events & EVENT_OVER) endGame();
-    else if (events & EVENT_HIT) announce(world.state.lives === 1 ? 'Hit. 1 life left.' : `Hit. ${world.state.lives} lives left.`);
-  }
-
+  const renderer = createRenderer(canvas);
+  let lastTime = performance.now();
+  
   function frame(now) {
     requestAnimationFrame(frame);
-    accumulator += Math.min((now - last) / 1000, MAX_FRAME);
-    last = now;
-    handleActions();
-    if (screen === SCREEN_TITLE || screen === SCREEN_PLAY) {
-      while (accumulator >= STEP && (screen === SCREEN_TITLE || screen === SCREEN_PLAY)) {
-        step();
-        accumulator -= STEP;
-      }
-    } else {
-      accumulator = 0;
-    }
-    renderer.draw(world.state, screen, best);
+    
+    const deltaTime = Math.min((now - lastTime) / 1000, 0.1);
+    lastTime = now;
+    
+    // Handle input
+    const actions = input.takeActions();
+    handleKeyboard(actions);
+    
+    // Handle mouse clicks
+    canvas.addEventListener('click', (event) => {
+      const pos = input.getClickPosition(event);
+      handleClick(pos.x, pos.y);
+    });
+    
+    // Update game state
+    updateGame(deltaTime);
+    
+    // Render
+    renderer.draw(gameState, gameState.screen);
   }
-
-  // Leaving the tab pauses a running game rather than letting blocks fall unseen.
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Paused.');
-    }
-  });
-
-  announce('Block Dodger. Press Space or click to start.');
+  
+  // Initial announcement
+  status.textContent = 'Greenhouse Sabotage. Press Space or click to start!';
+  
   requestAnimationFrame(frame);
 }
 
-if (shot) runShot(shot);
-else runGame();
+function runShot(name) {
+  const world = buildWorld(seedParam || 1);
+  const renderer = createRenderer(canvas);
+  
+  // Set up shot-specific state
+  if (name === 'start') {
+    gameState.world = world;
+    gameState.found = 0;
+    gameState.time = MAX_TIME;
+    gameState.screen = SCREEN_TITLE;
+  } else if (name === 'play') {
+    gameState.world = world;
+    gameState.found = 4; // Show 4 found differences
+    gameState.time = MAX_TIME * 0.6; // Show timer partly down
+    gameState.screen = SCREEN_PLAY;
+    
+    // Mark first 4 differences as found
+    for (let i = 0; i < 4; i++) {
+      world.differences[i].found = true;
+    }
+  } else if (name === 'end') {
+    gameState.world = world;
+    gameState.found = 10;
+    gameState.time = MAX_TIME * 0.1; // Show timer almost empty
+    gameState.screen = SCREEN_WIN;
+  }
+  
+  // Render twice for screenshot
+  renderer.draw(gameState, gameState.screen);
+  renderer.draw(gameState, gameState.screen);
+  window.__shotReady = true;
+}
+
+if (shot) {
+  runShot(shot);
+} else {
+  runGame();
+}
