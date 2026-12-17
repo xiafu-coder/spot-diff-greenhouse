@@ -1,0 +1,35 @@
+# Local agent workspace & secrets — NEVER let snapshot jobs commit these
+.ghenv
+scripts/
+download/
+.secrets/
+dashboard/
+__pycache__/
+*.pyc
+
+# credentials / cookies / wallets / sessions
+*cookies*.json
+*cookies*.txt
+*wallet*.json
+wallets.json
+wallet_out.json
+mm_password.json
+email.json
+email_account*.json
+fp_*.json
+tc_state.json
+ff_state.json
+mj_watch_state.json
+termux.env
+.env
+*.env
+
+# large artifacts / logs
+*.tar.gz
+*.tgz
+kit_*.tar.gz
+mf_open.json
+mf_openapi.json
+claims_log*.csv
+status_now.txt
+*.log
